@@ -1,0 +1,18 @@
+steps:
+  - id: backend
+    name: gcr.io/cloud-builders/docker
+    args: [build, -t, '${_REG}/backend:$BUILD_ID', -t, '${_REG}/backend:latest', backend]
+    waitFor: ['-']
+  - id: frontend
+    name: gcr.io/cloud-builders/docker
+    args: [build, --build-arg, 'NEXT_PUBLIC_API_URL=${_API_URL}', -t, '${_REG}/frontend:$BUILD_ID', -t, '${_REG}/frontend:latest', frontend]
+    waitFor: ['-']
+images:
+  - ${_REG}/backend
+  - ${_REG}/frontend
+substitutions:
+  _REG: asia-southeast1-docker.pkg.dev/medistoreops/medistore
+  _API_URL: http://34.124.131.0:3001
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1800s
