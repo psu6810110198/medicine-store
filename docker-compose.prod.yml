@@ -33,6 +33,7 @@ services:
       PHARMACIST_EMAIL: ${PHARMACIST_EMAIL:?}
       PHARMACIST_PASSWORD: ${PHARMACIST_PASSWORD:?}
       DEBUG: "false"
+      PUBSUB_TOPIC: ${PUBSUB_TOPIC-medistore-events}
     ports: ["3001:3001"]
     depends_on:
       db: { condition: service_healthy }

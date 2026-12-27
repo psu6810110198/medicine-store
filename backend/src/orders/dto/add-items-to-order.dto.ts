@@ -1,7 +1,7 @@
 import {
     IsArray,
     IsNotEmpty,
-    IsNumber,
+    IsInt,
     IsString,
     ValidateNested,
     Min,
@@ -13,7 +13,7 @@ class AddItemDto {
     @IsNotEmpty()
     productId: string;
 
-    @IsNumber()
+    @IsInt()
     @Min(1)
     quantity: number;
 }

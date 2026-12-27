@@ -2,7 +2,8 @@ import {
     IsArray,
     IsEnum,
     IsNotEmpty,
-    IsNumber,
+    IsInt,
+    Min,
     IsOptional,
     IsString,
     ValidateNested,
@@ -15,7 +16,8 @@ class OrderItemDto {
     @IsNotEmpty()
     productId: string;
 
-    @IsNumber()
+    @IsInt()
+    @Min(1)
     quantity: number;
 }
 

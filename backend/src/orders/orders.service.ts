@@ -23,7 +23,14 @@ import {
   OutOfStockDecision,
   RespondOutOfStockDecisionDto,
 } from './dto/respond-out-of-stock-decision.dto';
+import { EventsService } from '../events/events.service';
 import { RequestOutOfStockDecisionDto } from './dto/request-out-of-stock-decision.dto';
+
+const LOW_STOCK_THRESHOLD = 10;
+
+/** เรียงตาม id เพื่อให้ทุก transaction ล็อกแถวตามลำดับเดียวกัน จะได้ไม่เกิด deadlock */
+const byId = <T>(items: T[], id: (item: T) => string | undefined): T[] =>
+  [...items].sort((a, b) => ((id(a) ?? '') < (id(b) ?? '') ? -1 : 1));
 
 @Injectable()
 export class OrdersService {
@@ -33,7 +40,33 @@ export class OrdersService {
     @InjectRepository(Product)
     private readonly productRepository: Repository<Product>,
     private readonly dataSource: DataSource,
+    private readonly events: EventsService,
   ) {}
+
+  /** SELECT ... FOR UPDATE: คนที่สั่งสินค้าชิ้นเดียวกันพร้อมกันต้องรอคิวจนกว่าอีกคนจะเสร็จ */
+  private lockProduct(
+    queryRunner: ReturnType<DataSource['createQueryRunner']>,
+    id: string,
+  ): Promise<Product | null> {
+    return queryRunner.manager.findOne(Product, {
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+  }
+
+  private publishLowStock(products: Product[], stockBefore: Map<string, number>): void {
+    const latest = new Map(products.map((p) => [p.id, p]));
+    for (const product of latest.values()) {
+      const before = stockBefore.get(product.id) ?? 0;
+      if (before >= LOW_STOCK_THRESHOLD && product.stockQuantity < LOW_STOCK_THRESHOLD) {
+        this.events.publish('stock.low', {
+          productId: product.id,
+          name: product.name,
+          remaining: product.stockQuantity,
+        });
+      }
+    }
+  }
 
   private isMedicineOrMedicalDeviceProduct(product: Product | undefined): boolean {
     if (!product) return false;
@@ -55,13 +88,11 @@ export class OrdersService {
     queryRunner: ReturnType<DataSource['createQueryRunner']>,
     items: OrderItem[],
   ): Promise<void> {
-    for (const item of items) {
+    for (const item of byId(items, (i) => i.product?.id ?? i.productId)) {
       const productId = item.product?.id ?? item.productId;
       if (!productId) continue;
 
-      const product = await queryRunner.manager.findOne(Product, {
-        where: { id: productId },
-      });
+      const product = await this.lockProduct(queryRunner, productId);
 
       if (product) {
         product.stockQuantity += item.quantity;
@@ -81,15 +112,14 @@ export class OrdersService {
       let totalAmount = 0;
       const orderItemsToSave: OrderItem[] = [];
       const orderedProducts: Product[] = [];
+      const stockBefore = new Map<string, number>();
 
       const cart = await queryRunner.manager.findOne(Cart, {
         where: { user: { id: userId } },
       });
 
-      for (const itemDto of createOrderDto.items ?? []) {
-        const product = await queryRunner.manager.findOne(Product, {
-          where: { id: itemDto.productId },
-        });
+      for (const itemDto of byId(createOrderDto.items ?? [], (i) => i.productId)) {
+        const product = await this.lockProduct(queryRunner, itemDto.productId);
 
         if (cart) {
           await queryRunner.manager.delete(CartItem, {
@@ -108,6 +138,7 @@ export class OrdersService {
           );
         }
 
+        if (!stockBefore.has(product.id)) stockBefore.set(product.id, product.stockQuantity);
         product.stockQuantity -= itemDto.quantity;
         if (product.stockQuantity === 0) {
           product.inStock = false;
@@ -147,6 +178,14 @@ export class OrdersService {
       const savedOrder = await queryRunner.manager.save(Order, order);
 
       await queryRunner.commitTransaction();
+
+      this.events.publish('order.created', {
+        orderId: savedOrder.id,
+        status: savedOrder.status,
+        total: Number(savedOrder.totalAmount),
+        itemCount: orderItemsToSave.length,
+      });
+      this.publishLowStock(orderedProducts, stockBefore);
       return this.findOne(savedOrder.id);
     } catch (err) {
       await queryRunner.rollbackTransaction();
@@ -263,11 +302,10 @@ export class OrdersService {
 
       let totalAmount = 0;
       const newItems: OrderItem[] = [];
+      const stockBefore = new Map<string, number>();
 
-      for (const itemDto of dto.items) {
-        const product = await queryRunner.manager.findOne(Product, {
-          where: { id: itemDto.productId },
-        });
+      for (const itemDto of byId(dto.items, (i) => i.productId)) {
+        const product = await this.lockProduct(queryRunner, itemDto.productId);
 
         if (!product) {
           throw new NotFoundException(`Product ${itemDto.productId} not found`);
@@ -279,6 +317,7 @@ export class OrdersService {
           );
         }
 
+        if (!stockBefore.has(product.id)) stockBefore.set(product.id, product.stockQuantity);
         product.stockQuantity -= itemDto.quantity;
         if (product.stockQuantity === 0) product.inStock = false;
         await queryRunner.manager.save(product);
@@ -315,6 +354,7 @@ export class OrdersService {
       });
 
       await queryRunner.commitTransaction();
+      this.publishLowStock(newItems.map((i) => i.product), stockBefore);
     } catch (err) {
       await queryRunner.rollbackTransaction();
       throw err;

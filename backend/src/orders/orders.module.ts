@@ -8,9 +8,10 @@ import { OrderItem } from './entities/order-item.entity';
 import { Product } from '../products/entities/products.entity';
 
 import { UsersModule } from '../users/users.module';
+import { EventsModule } from '../events/events.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Order, OrderItem, Product]), UsersModule],
+  imports: [TypeOrmModule.forFeature([Order, OrderItem, Product]), UsersModule, EventsModule],
   controllers: [OrdersController],
   providers: [OrdersService],
   exports: [OrdersService],
