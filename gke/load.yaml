@@ -1,0 +1,31 @@
+# ยิงคำขอรายการสินค้าใส่ backend จากใน cluster 4 นาที
+apiVersion: batch/v1
+kind: Job
+metadata: { name: load, namespace: medistore }
+spec:
+  parallelism: 2
+  completions: 2
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata: { labels: { app: load } }
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: load
+          image: __REG__/backend:gke
+          command:
+            - node
+            - -e
+            - |
+              const end = Date.now() + 240000; let ok = 0, bad = 0;
+              const worker = async () => {
+                while (Date.now() < end) {
+                  try { const r = await fetch('http://backend:3001/products', { headers: { connection: 'close' } }); await r.arrayBuffer(); r.ok ? ok++ : bad++; }
+                  catch { bad++; await new Promise((r) => setTimeout(r, 200)); }
+                }
+              };
+              Promise.all(Array.from({ length: 40 }, worker)).then(() => console.log('ok', ok, 'failed', bad));
+          resources:
+            requests: { cpu: 200m, memory: 128Mi }
+            limits: { cpu: "1", memory: 256Mi }

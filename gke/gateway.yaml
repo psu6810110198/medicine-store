@@ -1,0 +1,22 @@
+# Application Load Balancer ตัวเดียว: /api ไป backend ที่เหลือไป frontend
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: medistore, namespace: medistore }
+spec:
+  gatewayClassName: gke-l7-global-external-managed
+  addresses: [{ type: NamedAddress, value: medistore-gke-ip }]
+  listeners: [{ name: http, protocol: HTTP, port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: medistore, namespace: medistore }
+spec:
+  parentRefs: [{ name: medistore }]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /api } }]
+      filters:
+        - type: URLRewrite
+          urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: / } }
+      backendRefs: [{ name: backend, port: 3001 }]
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      backendRefs: [{ name: frontend, port: 3000 }]

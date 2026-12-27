@@ -1,0 +1,164 @@
+# ข้อมูลของร้านใน cluster นี้เป็นชุดทดสอบ แยกจากฐานข้อมูลบน VM
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: medistore
+---
+apiVersion: v1
+kind: Service
+metadata: { name: db, namespace: medistore }
+spec:
+  clusterIP: None
+  selector: { app: db }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: db, namespace: medistore }
+spec:
+  serviceName: db
+  replicas: 1
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata: { labels: { app: db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          ports: [{ containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_USER, valueFrom: { secretKeyRef: { name: medistore-env, key: DB_USER } } }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: medistore-env, key: DB_PASSWORD } } }
+            - { name: POSTGRES_DB, valueFrom: { secretKeyRef: { name: medistore-env, key: DB_NAME } } }
+          readinessProbe:
+            exec: { command: [sh, -c, 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'] }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis, namespace: medistore }
+spec:
+  selector: { app: redis }
+  ports: [{ port: 6379 }]
+---
+# session อยู่ใน Redis ไม่ได้อยู่ใน pod ลูกค้าจึงไม่หลุดล็อกอินเมื่อจำนวน pod เปลี่ยน
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: redis, namespace: medistore }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      containers:
+        - name: redis
+          image: redis:alpine
+          ports: [{ containerPort: 6379 }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: rustfs, namespace: medistore }
+spec:
+  selector: { app: rustfs }
+  ports: [{ port: 9000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: rustfs, namespace: medistore }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: rustfs } }
+  template:
+    metadata: { labels: { app: rustfs } }
+    spec:
+      containers:
+        - name: rustfs
+          image: rustfs/rustfs
+          ports: [{ containerPort: 9000 }]
+          env:
+            - { name: RUSTFS_ACCESS_KEY, valueFrom: { secretKeyRef: { name: medistore-env, key: S3_ACCESS_KEY } } }
+            - { name: RUSTFS_SECRET_KEY, valueFrom: { secretKeyRef: { name: medistore-env, key: S3_SECRET_KEY } } }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: backend, namespace: medistore }
+spec:
+  selector: { app: backend }
+  ports: [{ port: 3001 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: backend, namespace: medistore }
+spec:
+  # ไม่ระบุ replicas: เริ่มที่ 1 ให้สร้างตารางก่อน จากนั้น HPA เป็นคนคุม
+  selector: { matchLabels: { app: backend } }
+  template:
+    metadata: { labels: { app: backend } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: backend
+          image: __REG__/backend:gke
+          imagePullPolicy: Always
+          ports: [{ containerPort: 3001 }]
+          envFrom: [{ secretRef: { name: medistore-env } }]
+          env:
+            - { name: DB_HOST, value: db }
+            - { name: DB_PORT, value: "5432" }
+            - { name: REDIS_HOST, value: redis }
+            - { name: REDIS_PORT, value: "6379" }
+            - { name: BACKEND_PORT, value: "3001" }
+            - { name: NEXT_PUBLIC_API_URL, value: "http://__IP__/api" }
+            - { name: S3_ENDPOINT, value: "http://rustfs:9000" }
+            - { name: S3_REGION, value: us-east-1 }
+            - { name: S3_BUCKET_NAME, value: medicine-store }
+          readinessProbe: { httpGet: { path: /, port: 3001 }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /, port: 3001 }, initialDelaySeconds: 60, periodSeconds: 15, timeoutSeconds: 5, failureThreshold: 4 }
+          resources:
+            requests: { cpu: 200m, memory: 192Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: frontend, namespace: medistore }
+spec:
+  selector: { app: frontend }
+  ports: [{ port: 3000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: frontend, namespace: medistore }
+spec:
+  selector: { matchLabels: { app: frontend } }
+  template:
+    metadata: { labels: { app: frontend } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: frontend
+          image: __REG__/frontend:gke
+          imagePullPolicy: Always
+          ports: [{ containerPort: 3000 }]
+          env: [{ name: NEXT_PUBLIC_API_URL, value: "http://__IP__/api" }]
+          readinessProbe: { httpGet: { path: /, port: 3000 }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: 500m, memory: 512Mi }
