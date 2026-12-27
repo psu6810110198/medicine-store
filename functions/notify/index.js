@@ -11,6 +11,10 @@ const TEMPLATES = {
     severity: 'WARNING',
     alertText: `ยาใกล้หมด: ${e.name} เหลือ ${e.remaining} ชิ้น`,
   }),
+  'temp.high': (e) => ({
+    severity: 'ERROR',
+    alertText: `ตู้ยาร้อนเกิน: ${e.cabinet} วัดได้ ${e.celsius} องศา (ต้องไม่เกิน 8)`,
+  }),
 };
 
 // Pub/Sub -> ฟังก์ชันนี้ -> Cloud Logging -> log-based alert ส่งอีเมลถึงเภสัชกร
