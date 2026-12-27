@@ -36,7 +36,7 @@ gcloud functions deploy $FN --gen2 --project=$P --region=$R --runtime=nodejs22 \
 echo "== 5/5 อีเมลแจ้งเตือน"
 NAME="MediStore แจ้งเภสัชกร"
 if [ -z "$(gcloud monitoring policies list --project=$P --filter="displayName=\"$NAME\"" --format='value(name)')" ]; then
-  CH=$(gcloud beta monitoring channels list --project=$P --filter='type=email' --format='value(name)' | head -1)
+  CH=$(gcloud beta monitoring channels list --project=$P --filter='type="email"' --format='value(name)' | head -1)
   test -n "$CH"
   T=$(mktemp)
   cat > "$T" <<EOF
