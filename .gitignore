@@ -8,3 +8,5 @@ e571301c6066c818414aac711f85e988ea2a84ef
 .env.prod
 backup*.sql
 backup.tmp
+
+.env
